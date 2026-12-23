@@ -1,3 +1,6 @@
+// The main screen. Flow: check the session -> Login if signed out -> load the family
+// and today's list -> show Overdue / Up next / Done, the Ask box and the Add-task form.
+// It refreshes every 30 s so you see what other family members did.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { AddTask } from "./components/AddTask";
@@ -9,6 +12,7 @@ import type { Member, NewTask, Recipient, Task, Today } from "./types";
 
 const REFRESH_MS = 30_000; // pick up what other family members did
 
+/** The small message at the bottom of the screen, optionally with an Undo button. */
 interface Toast {
   text: string;
   tone: "ok" | "info" | "error";
@@ -27,18 +31,21 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const toastTimer = useRef<number>();
 
+  /** Show a toast; it hides itself after 4 s (7 s when it has Undo). */
   const showToast = useCallback((t: Toast) => {
     window.clearTimeout(toastTimer.current);
     setToast(t);
     toastTimer.current = window.setTimeout(() => setToast(null), t.undo ? 7000 : 4000);
   }, []);
 
+  /** Forget everything about the session; the Login screen shows next. */
   const signedOut = useCallback(() => {
     setMember(null);
     setRecipient(null);
     setToday(null);
   }, []);
 
+  /** Reload today's list from the server. 401 -> signed out, other errors -> offline banner. */
   const refresh = useCallback(async () => {
     try {
       setToday(await api.today());
@@ -68,6 +75,7 @@ export default function App() {
     void refresh();
   }, [member?.id, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** The Sign out button: clear the cookie on the server, then show Login. */
   async function signOut() {
     await api.logout().catch(() => undefined);
     signedOut();
@@ -87,6 +95,7 @@ export default function App() {
     };
   }, [member, refresh]);
 
+  /** Mark a task as 'request in flight' so its button is disabled (no double taps). */
   const setTaskBusy = (id: number, on: boolean) =>
     setBusy((prev) => {
       const next = new Set(prev);
@@ -94,6 +103,7 @@ export default function App() {
       return next;
     });
 
+  /** The Done button: update the screen at once, then tell the server. 409 = someone beat you. */
   async function markDone(task: Task) {
     if (!member || !today) return;
     setTaskBusy(task.id, true);
@@ -124,6 +134,7 @@ export default function App() {
     }
   }
 
+  /** Undo / reopen: put a done task back to pending. */
   async function undo(task: Task) {
     setTaskBusy(task.id, true);
     try {
@@ -137,12 +148,14 @@ export default function App() {
     }
   }
 
+  /** Called by the Add-task form after the user fills it in. */
   async function createTask(task: NewTask) {
     await api.createTask(task);
     showToast({ text: `Added: ${task.title}`, tone: "ok" });
     await refresh();
   }
 
+  // Signed out -> Login screen. Still loading -> a simple loading screen.
   if (member === null) return <Login onLogin={setMember} />;
 
   if (!member || !recipient || !today) {
@@ -154,17 +167,20 @@ export default function App() {
     );
   }
 
+  // Numbers for the summary at the top ("3 of 7 done · 1 overdue").
   const tz = today.timezone;
   const total = today.overdue.length + today.due.length + today.done.length;
   const allDone = total > 0 && today.overdue.length === 0 && today.due.length === 0;
   const next = today.due[0];
 
+  // Title and empty-list text for each of the three lists.
   const sections = {
     overdue: { title: "Overdue", tasks: today.overdue, empty: "" },
     due: { title: "Up next", tasks: today.due, empty: "Nothing else is due today." },
     done: { title: "Done", tasks: today.done, empty: "Nothing has been marked done yet." },
   } as const;
 
+  /** Draw one list (heading + count + its task cards). */
   const renderSection = (key: keyof typeof sections) => {
     const s = sections[key];
     return (

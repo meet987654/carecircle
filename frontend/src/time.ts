@@ -1,5 +1,6 @@
 // All times are shown in the care recipient's timezone, whatever the phone's own timezone is.
 
+/** An ISO instant as a clock time in the given timezone, e.g. "8:00 pm". */
 export function fmtTime(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("en-IN", { timeZone, hour: "numeric", minute: "2-digit", hour12: true })
     .format(new Date(iso))
@@ -12,6 +13,7 @@ export function timeParts(iso: string, timeZone: string): { clock: string; perio
   return { clock, period };
 }
 
+/** "2026-11-26" -> "Thursday, 26 November" (or short: "Thu, 26 Nov"). */
 export function fmtDay(isoDate: string, short = false): string {
   // isoDate is a plain calendar date ("2026-11-26"); format it without timezone shifts.
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -20,10 +22,12 @@ export function fmtDay(isoDate: string, short = false): string {
     .format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+/** The calendar date (YYYY-MM-DD) of an instant in the given timezone. */
 export function localDate(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(iso)); // YYYY-MM-DD
 }
 
+/** 45 -> "45 min", 130 -> "2 h 10 min". */
 function duration(minutes: number): string {
   if (minutes < 60) return `${minutes} min`;
   const h = Math.floor(minutes / 60);

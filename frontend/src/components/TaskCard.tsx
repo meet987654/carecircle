@@ -1,6 +1,8 @@
+// One task row. Pending: a round check button marks it done. Done: shows who and when, with Undo.
 import type { Category, Task } from "../types";
 import { fmtDay, fmtTime, localDate, relative } from "../time";
 
+/** Human-readable name of each category (also used by AddTask). */
 export const CATEGORY_LABEL: Record<Category, string> = {
   medicine: "Medicine",
   appointment: "Appointment",
@@ -42,12 +44,13 @@ export function TaskCard({ task, tone, timeZone, today, now, busy, onDone, onUnd
     );
   }
 
+  // Pending task: work out the status text ("in 25 min", "2 h late") and the detail line.
   const rel = relative(task.due_at, now);
   const status = tone === "overdue" ? "late" : rel === "due now" ? "now" : "upcoming";
   const meta = [
     CATEGORY_LABEL[task.category],
     task.repeats_daily ? "Daily" : null,
-    dueDay !== today ? fmtDay(dueDay, true) : null,
+    dueDay !== today ? fmtDay(dueDay, true) : null, // e.g. a missed task from yesterday
     task.notes,
   ]
     .filter(Boolean)

@@ -1,3 +1,6 @@
+// The "Ask about today" assistant UI: a slim row under the header that opens a bottom
+// sheet with the conversation. You can type (submit -> streaming answer) or tap Talk
+// (startVoice -> listen -> submit -> speak, in a loop). Both share one conversation.
 import { useEffect, useRef, useState } from "react";
 import { api, ask, type Turn } from "../api";
 import {
@@ -16,11 +19,13 @@ interface Props {
   recipientName: string;
 }
 
+// State of the current answer: nothing asked yet, arriving, finished, or failed.
 type State = "idle" | "streaming" | "done" | "error";
 
 // How many earlier turns to send. Enough for follow-ups, small enough to keep prompts short.
 const MAX_HISTORY = 6;
 
+/** Extras for a question: spoken or typed, and a callback per streamed token (for speech). */
 interface SubmitOptions {
   channel?: "text" | "voice";
   sttMs?: number;
@@ -54,6 +59,7 @@ export function AskBox({ recipientName }: Props) {
   const speakerRef = useRef<Speaker | null>(null);
   const configRef = useRef<VoiceConfig | null>(null);
 
+  // When this component goes away, cancel any request, listening or speaking in progress.
   useEffect(
     () => () => {
       abortRef.current?.abort();
@@ -63,6 +69,7 @@ export function AskBox({ recipientName }: Props) {
     [],
   );
 
+  // One-tap example questions shown before the first question.
   const suggestions = ["What's still pending?", `Has ${recipientName} had the medicines?`, "Who did what today?"];
 
   /** Ask one question (typed or spoken). Resolves with the answer, or null if it failed. */
@@ -89,6 +96,7 @@ export function AskBox({ recipientName }: Props) {
     setInteractionId(null);
     setState("streaming");
 
+    /** Set the final state in both the ref (voice loop) and React state (screen). */
     const end = (s: State) => {
       convo.current.state = s;
       setState(s);
@@ -147,6 +155,10 @@ export function AskBox({ recipientName }: Props) {
     return { text: await recognizeInBrowser(signal) };
   }
 
+  /**
+   * The voice conversation loop (the Talk button). Repeats until End, or until
+   * nothing is heard twice in a row: listen -> transcribe -> ask -> speak.
+   */
   async function startVoice() {
     if (voiceRef.current) return;
     const controller = new AbortController();
@@ -172,6 +184,7 @@ export function AskBox({ recipientName }: Props) {
         }
         quiet = 0;
         setVoice("thinking");
+        // Speak the answer sentence by sentence while it is still streaming in.
         const speaker = new Speaker(config.tts, () => setVoice("speaking"));
         speakerRef.current = speaker;
         const reply = await submit(text, { channel: "voice", sttMs, onToken: (t) => speaker.push(t) });
@@ -197,6 +210,7 @@ export function AskBox({ recipientName }: Props) {
     }
   }
 
+  /** The End button: stop listening and speaking, leave voice mode. */
   function endVoice() {
     voiceRef.current?.abort();
     speakerRef.current?.stop();
@@ -209,6 +223,7 @@ export function AskBox({ recipientName }: Props) {
 
   // ------------------------------------------------------------
 
+  /** The Clear button: forget the conversation and start fresh. */
   function startOver() {
     abortRef.current?.abort();
     endVoice();
@@ -219,6 +234,7 @@ export function AskBox({ recipientName }: Props) {
     setState("idle");
   }
 
+  /** Yes / No on "Helpful?": saved on the AI log row for this answer. */
   async function rate(helpful: boolean) {
     if (interactionId == null) return;
     setFeedback(helpful);
@@ -247,6 +263,7 @@ export function AskBox({ recipientName }: Props) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [answer, turns.length, open]);
 
+  /** The Talk button (small in the ask row, large inside the sheet). Hidden if the browser can't do voice. */
   const talkButton = (compact: boolean) =>
     voiceSupported && (
       <button

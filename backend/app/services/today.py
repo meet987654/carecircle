@@ -28,6 +28,7 @@ def local_day_bounds(now: datetime, tz: ZoneInfo) -> tuple[datetime, datetime]:
 
 
 def day_bounds(local_date: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    """Local midnight of that date and of the next date (handles 23/25-hour DST days)."""
     start = datetime.combine(local_date, time.min, tzinfo=tz)
     end = datetime.combine(local_date + timedelta(days=1), time.min, tzinfo=tz)
     return start, end
@@ -35,6 +36,8 @@ def day_bounds(local_date: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
 
 @dataclass
 class TodayGroups:
+    """The three lists of the Today screen."""
+
     overdue: list[CareTask] = field(default_factory=list)
     due: list[CareTask] = field(default_factory=list)
     done: list[CareTask] = field(default_factory=list)
@@ -43,6 +46,7 @@ class TodayGroups:
 def group_today(
     tasks: Iterable[CareTask], now: datetime, tz: ZoneInfo, grace: timedelta
 ) -> TodayGroups:
+    """Put each task into overdue, due or done, using the rules at the top of this file."""
     start, end = local_day_bounds(now, tz)
     groups = TodayGroups()
 

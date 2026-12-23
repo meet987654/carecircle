@@ -37,6 +37,7 @@ def fmt_time(dt: datetime, tz: ZoneInfo) -> str:
 
 
 def fmt_delay(minutes: int) -> str:
+    """45 -> '45 min', 60 -> '1 h', 75 -> '1 h 15 min'."""
     if minutes < 60:
         return f"{minutes} min"
     hours, mins = divmod(minutes, 60)
@@ -48,6 +49,7 @@ def build_context(recipient: CareRecipient, groups: TodayGroups, now: datetime) 
     tz = ZoneInfo(recipient.timezone)
 
     def item(task: CareTask) -> dict:
+        """One task as simple, human-readable facts (local times, names not ids)."""
         data = {
             "title": task.title,
             "category": task.category.value,
@@ -83,13 +85,17 @@ def _stem(word: str) -> str:
 
 
 def _words(text: str) -> set[str]:
+    """Lower-case words of the text, with simple plurals folded ('tablets' -> 'tablet')."""
     return {_stem(w) for w in re.findall(r"[a-z][a-z\-]*", text.lower())}
 
 
 def _vocab(text: str) -> frozenset[str]:
+    """A fixed keyword set, built with the same word rules as the questions."""
     return frozenset(_words(text))
 
 
+# Keyword lists the template uses to understand a question.
+# TOPIC_WORDS: which category a question is about.
 TOPIC_WORDS: dict[str, frozenset[str]] = {
     TaskCategory.medicine.value: _vocab(
         "medicine medication meds tablet pill dose insulin bp syrup drops injection"
@@ -100,8 +106,11 @@ TOPIC_WORDS: dict[str, frozenset[str]] = {
     TaskCategory.call.value: _vocab("call phone check-in checkin ring"),
 }
 TOPIC_LABEL = {"medicine": "medicines", "appointment": "appointments", "call": "calls"}
+# Question asks what is still left to do.
 REMAINING_WORDS = _vocab("left pending remaining still missed overdue next due")
+# Question asks who did something / whether it was done.
 DONE_WORDS = _vocab("who done did given gave completed finished taken take took")
+# Filler words ignored when matching task titles.
 STOP_WORDS = _vocab(
     "a an the is was has have had her his their mum mom dad papa today what when s any "
     "anything get got of to for and or it does do she he they with on in am pm evening "
@@ -110,6 +119,7 @@ STOP_WORDS = _vocab(
 
 
 def detect_topic(question: str) -> str | None:
+    """The task category a question mentions ('tablet' -> medicine), or None."""
     words = _words(question)
     for topic, keywords in TOPIC_WORDS.items():
         if words & keywords:
@@ -144,6 +154,7 @@ def resolve_followup(question: str, history: list[dict], context: dict) -> str:
 
 
 def _join(parts: list[str]) -> str:
+    """['a', 'b', 'c'] -> 'a, b and c'."""
     if len(parts) <= 1:
         return "".join(parts)
     return ", ".join(parts[:-1]) + " and " + parts[-1]
@@ -163,6 +174,7 @@ def compose_answer(question: str, context: dict) -> str:
     title_hits = [i for i in everything if named & _words(i["title"])]
 
     def pick(items: list[dict]) -> list[dict]:
+        """Keep only items matching the named task, else the category, else everything."""
         if title_hits:
             return [i for i in items if i in title_hits]
         return [i for i in items if topic is None or i["category"] == topic]
@@ -174,6 +186,7 @@ def compose_answer(question: str, context: dict) -> str:
             return f"There are no {TOPIC_LABEL[topic]} on {name}'s list for today."
         return f"There is nothing on {name}'s list for today."
 
+    # Build up to three sentences: what's late, what's next, who did what.
     pending_s = done_s = next_s = None
 
     if overdue:
@@ -228,6 +241,8 @@ SYSTEM_PROMPT = (
 
 
 class TemplateProvider:
+    """Rule-based answers from compose_answer. No network; also the LLM fallback."""
+
     name = "template"
     model = None
 
@@ -235,9 +250,11 @@ class TemplateProvider:
         self.chunk_delay = chunk_delay
 
     def prompt(self, question: str, context: dict, history: list[dict] = ()) -> str | None:
+        """No prompt to log: the template doesn't use one."""
         return None
 
     async def stream(self, question: str, context: dict, history: list[dict] = ()) -> AsyncIterator[str]:
+        """Compose the full answer, then send it out a word at a time."""
         answer = compose_answer(resolve_followup(question, list(history), context), context)
         # Emit word by word so the UI streams the same way it would for an LLM.
         for chunk in re.findall(r"\S+\s*", answer):
@@ -246,6 +263,8 @@ class TemplateProvider:
 
 
 class OpenAICompatibleProvider:
+    """Streams answers from an LLM over the OpenAI chat-completions API (Groq, Ollama...)."""
+
     name = "openai_compatible"
 
     def __init__(self, settings: Settings):
@@ -255,6 +274,7 @@ class OpenAICompatibleProvider:
         self.timeout = settings.llm_timeout_seconds
 
     def messages(self, question: str, context: dict, history: list[dict] = ()) -> list[dict]:
+        """The chat messages sent to the LLM: system (rules + facts), earlier turns, question."""
         # Today's facts live in the system message, so the earlier turns can be
         # real chat messages and the latest question is always the last one.
         messages = [
@@ -270,17 +290,19 @@ class OpenAICompatibleProvider:
         return messages
 
     def prompt(self, question: str, context: dict, history: list[dict] = ()) -> str:
+        """The same messages as one readable text, saved in the AI log."""
         return "\n\n".join(
             f"[{m['role']}]\n{m['content']}" for m in self.messages(question, context, history)
         )
 
     async def stream(self, question: str, context: dict, history: list[dict] = ()) -> AsyncIterator[str]:
+        """Call the LLM with stream=True and yield each piece of text as it arrives."""
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         body = {
             "model": self.model,
             "messages": self.messages(question, context, history),
             "stream": True,
-            "temperature": 0.2,
+            "temperature": 0.2,  # low = stick to the facts, little creativity
             "max_tokens": 300,
         }
         produced = False
@@ -288,7 +310,8 @@ class OpenAICompatibleProvider:
             async with client.stream(
                 "POST", f"{self.base_url}/chat/completions", json=body, headers=headers
             ) as resp:
-                resp.raise_for_status()
+                resp.raise_for_status()  # 4xx/5xx -> exception -> the router falls back
+                # The reply is SSE too: lines like 'data: {...}', ending with 'data: [DONE]'.
                 async for line in resp.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -306,6 +329,7 @@ class OpenAICompatibleProvider:
 
 
 def get_provider(settings: Settings) -> TemplateProvider | OpenAICompatibleProvider:
+    """Pick the provider from ASSISTANT_PROVIDER (default: template)."""
     if settings.assistant_provider == "openai_compatible":
         return OpenAICompatibleProvider(settings)
     return TemplateProvider()

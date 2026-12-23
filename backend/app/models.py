@@ -1,3 +1,12 @@
+"""Database tables, as SQLAlchemy classes. One class = one Postgres table.
+
+care_recipients  the parent being cared for (defines the timezone)
+family_members   people who log in and do tasks
+task_schedules   "every day at 8 pm" routines
+care_tasks       one concrete task on one day (who did it, when)
+ai_interactions  log of every assistant question and answer
+"""
+
 from __future__ import annotations
 
 import enum
@@ -22,6 +31,8 @@ from app.db import Base
 
 
 class TaskCategory(str, enum.Enum):
+    """Kind of task. Stored as a Postgres enum; the UI picks an icon from it."""
+
     medicine = "medicine"
     appointment = "appointment"
     call = "call"
@@ -29,6 +40,8 @@ class TaskCategory(str, enum.Enum):
 
 
 class TaskStatus(str, enum.Enum):
+    """Only two states. 'overdue' is not stored: it's worked out from due_at + grace."""
+
     pending = "pending"
     done = "done"
 
@@ -48,6 +61,8 @@ class CareRecipient(Base):
 
 
 class FamilyMember(Base):
+    """A relative who logs in. Belongs to exactly one care recipient (one family)."""
+
     __tablename__ = "family_members"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -80,20 +95,25 @@ class TaskSchedule(Base):
 
 
 class CareTask(Base):
+    """One task at one moment: a one-off, or one day's copy of a daily schedule."""
+
     __tablename__ = "care_tasks"
     # One instance per schedule per due time: makes daily materialisation idempotent.
     __table_args__ = (UniqueConstraint("schedule_id", "due_at", name="uq_task_schedule_due"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     recipient_id: Mapped[int] = mapped_column(ForeignKey("care_recipients.id"), index=True)
+    # Set when this row was made from a daily schedule; null for one-off tasks.
     schedule_id: Mapped[int | None] = mapped_column(ForeignKey("task_schedules.id"))
     title: Mapped[str] = mapped_column(String(200))
     category: Mapped[TaskCategory] = mapped_column(Enum(TaskCategory, name="task_category"))
     notes: Mapped[str | None] = mapped_column(Text)
+    # timestamptz: an exact instant (stored as UTC), not a local wall-clock time.
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     status: Mapped[TaskStatus] = mapped_column(
         Enum(TaskStatus, name="task_status"), default=TaskStatus.pending
     )
+    # Who marked it done and when (server clock). Both cleared again by reopen.
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_by_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id"))
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("family_members.id"))

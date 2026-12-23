@@ -1,3 +1,9 @@
+"""Voice endpoints: /api/voice/config, /transcribe (speech -> text), /speak (text -> audio).
+
+The answer itself still comes from /api/assistant/ask; voice only wraps it with
+speech-to-text before and text-to-speech after.
+"""
+
 import logging
 
 import httpx
@@ -38,6 +44,7 @@ async def transcribe(
     content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
     if content_type not in voice.AUDIO_TYPES:
         raise HTTPException(415, f"Unsupported audio type {content_type or '(none)'}")
+    # Validate before paying for a Whisper call: right type, not empty, not too big.
     audio = await request.body()
     if not audio:
         raise HTTPException(422, "Empty recording")

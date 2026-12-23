@@ -1,5 +1,9 @@
+// The full-screen voice mode shown while you Talk. It only draws the state it is given;
+// the actual listening / asking / speaking is driven by AskBox.
 import { useEffect, useRef } from "react";
 
+// The steps of one voice turn: listening (waiting) -> hearing (you are talking) ->
+// transcribing -> thinking (answer streaming) -> speaking -> back to listening.
 export type VoiceState = "off" | "starting" | "listening" | "hearing" | "transcribing" | "thinking" | "speaking";
 
 interface Props {
@@ -13,6 +17,7 @@ interface Props {
   onDoneTalking: () => void;
 }
 
+// The small status text under the orb for each state.
 const STATUS: Record<Props["state"], string> = {
   starting: "Starting…",
   listening: "Listening…",
@@ -47,6 +52,7 @@ export function VoiceOverlay({ state, level, question, answer, recipientName, on
     };
   }, []);
 
+  // Mic level drives the orb size through the --level CSS variable.
   const mic = listening ? Math.min(1, level * 1.4) : 0;
 
   return (

@@ -1,3 +1,5 @@
+// The "Add a task" button and the bottom sheet form it opens.
+// The time picked is in the care recipient's timezone; the server reads it that way.
 import { useEffect, useState } from "react";
 import type { Category, NewTask } from "../types";
 import { nextQuarterHour } from "../time";
@@ -5,6 +7,7 @@ import { CATEGORY_LABEL } from "./TaskCard";
 
 const CATEGORIES: Category[] = ["medicine", "appointment", "call", "other"];
 
+// One-tap time chips for the usual medicine times.
 const QUICK_TIMES = [
   { label: "8 am", value: "08:00" },
   { label: "1 pm", value: "13:00" },
@@ -40,6 +43,7 @@ export function AddTask({ today, timeZone, recipientName, onCreate }: Props) {
     };
   }, [open]);
 
+  /** Save the task. due_at is sent WITHOUT a timezone, e.g. "2026-11-26T20:00". */
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;

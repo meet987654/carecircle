@@ -1,3 +1,9 @@
+"""Request and response shapes for the API (Pydantic models).
+
+FastAPI uses them to validate incoming JSON (wrong input -> 422) and to decide
+exactly which fields go back to the browser.
+"""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -9,16 +15,22 @@ from app.models import TaskCategory, TaskStatus
 
 
 class ORM(BaseModel):
+    """Base for response models that can be built straight from a database object."""
+
     model_config = ConfigDict(from_attributes=True)
 
 
 class MemberOut(ORM):
+    """A family member as the browser sees them (no email, no password hash)."""
+
     id: int
     name: str
     relation: str | None
 
 
 class LoginRequest(BaseModel):
+    """Body of POST /api/auth/login."""
+
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=200)
 
@@ -30,6 +42,8 @@ class LoginOut(BaseModel):
 
 
 class RecipientOut(ORM):
+    """The care recipient plus their family, for GET /api/recipient."""
+
     id: int
     name: str
     display_name: str
@@ -38,6 +52,8 @@ class RecipientOut(ORM):
 
 
 class TaskOut(ORM):
+    """One task as sent to the browser."""
+
     id: int
     title: str
     category: TaskCategory
@@ -50,6 +66,7 @@ class TaskOut(ORM):
 
     @classmethod
     def from_task(cls, task) -> TaskOut:
+        """Copy the columns, and add repeats_daily (true if it came from a schedule)."""
         return cls.model_validate(
             {
                 **{k: getattr(task, k) for k in ("id", "title", "category", "notes", "due_at",
@@ -61,6 +78,8 @@ class TaskOut(ORM):
 
 
 class TaskCreate(BaseModel):
+    """Body of POST /api/tasks (the Add-task form)."""
+
     title: str = Field(min_length=1, max_length=200)
     category: TaskCategory = TaskCategory.other
     notes: str | None = Field(default=None, max_length=2000)
@@ -71,6 +90,8 @@ class TaskCreate(BaseModel):
 
 
 class TaskUpdate(BaseModel):
+    """Body of PATCH /api/tasks/{id}. Every field is optional; only sent ones change."""
+
     title: str | None = Field(default=None, min_length=1, max_length=200)
     category: TaskCategory | None = None
     notes: str | None = Field(default=None, max_length=2000)
@@ -78,6 +99,8 @@ class TaskUpdate(BaseModel):
 
 
 class TodayOut(BaseModel):
+    """Response of GET /api/today: the three lists the Today screen shows."""
+
     date: str
     timezone: str
     now: datetime
@@ -94,6 +117,8 @@ class Turn(BaseModel):
 
 
 class AskRequest(BaseModel):
+    """Body of POST /api/assistant/ask."""
+
     question: str = Field(min_length=1, max_length=500)
     # Earlier turns, oldest first, so follow-ups like "did she take it?" make sense.
     # The client keeps the conversation; the server stays stateless.
@@ -104,20 +129,28 @@ class AskRequest(BaseModel):
 
 
 class VoiceConfigOut(BaseModel):
+    """Tells the browser whether to use the server or its own speech features."""
+
     stt: Literal["server", "browser"]
     tts: Literal["server", "browser"]
 
 
 class TranscriptOut(BaseModel):
+    """Speech-to-text result: the words heard, and how long it took in ms."""
+
     text: str
     ms: int
 
 
 class SpeakRequest(BaseModel):
+    """Body of POST /api/voice/speak: one sentence to turn into audio."""
+
     text: str = Field(min_length=1, max_length=600)
 
 
 class InteractionOut(ORM):
+    """One row of the AI log (GET /api/assistant/interactions)."""
+
     id: int
     member_id: int | None
     channel: str
@@ -137,4 +170,6 @@ class InteractionOut(ORM):
 
 
 class FeedbackRequest(BaseModel):
+    """The thumbs up / down on an answer."""
+
     helpful: bool

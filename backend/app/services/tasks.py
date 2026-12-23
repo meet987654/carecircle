@@ -1,3 +1,8 @@
+"""Task business logic, with database access: build today's list, mark done, reopen.
+
+The routers call these functions; the pure "which bucket?" rules are in today.py.
+"""
+
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
@@ -13,6 +18,8 @@ from app.services.today import TodayGroups, day_bounds, group_today, local_day_b
 
 
 class TaskAlreadyDone(Exception):
+    """Raised when someone else marked the task done first. Carries the done task."""
+
     def __init__(self, task: CareTask):
         self.task = task
 
@@ -31,6 +38,7 @@ def ensure_daily_instances(db: Session, recipient: CareRecipient, local_date: da
     ).all()
     if not schedules:
         return
+    # One row per schedule: today's local date + the schedule's clock time = due_at.
     rows = [
         {
             "recipient_id": recipient.id,
@@ -48,6 +56,10 @@ def ensure_daily_instances(db: Session, recipient: CareRecipient, local_date: da
 
 
 def get_today(db: Session, recipient: CareRecipient, now: datetime) -> TodayGroups:
+    """Everything the Today screen needs, grouped into overdue / due / done.
+
+    1. make sure today's daily rows exist, 2. load the possible rows, 3. bucket them.
+    """
     tz = ZoneInfo(recipient.timezone)
     ensure_daily_instances(db, recipient, now.astimezone(tz).date())
     start, end = local_day_bounds(now, tz)
@@ -59,7 +71,9 @@ def get_today(db: Session, recipient: CareRecipient, now: datetime) -> TodayGrou
         .where(
             CareTask.recipient_id == recipient.id,
             or_(
+                # pending and due before tonight midnight (includes missed earlier days)
                 and_(CareTask.status == TaskStatus.pending, CareTask.due_at < end),
+                # done, and either due today or completed today
                 and_(
                     CareTask.status == TaskStatus.done,
                     or_(
@@ -88,9 +102,11 @@ def complete_task(db: Session, task_id: int, member_id: int, now: datetime) -> C
         .values(status=TaskStatus.done, completed_by_id=member_id, completed_at=now)
         .returning(CareTask.id)
     )
+    # A row came back -> our UPDATE changed it -> we won. No row -> it was already done.
     won = result.scalar_one_or_none() is not None
     db.commit()
 
+    # Re-read the row fresh from the DB (populate_existing) to get who really did it.
     task = db.scalar(
         select(CareTask)
         .options(selectinload(CareTask.completed_by))
@@ -105,6 +121,7 @@ def complete_task(db: Session, task_id: int, member_id: int, now: datetime) -> C
 
 
 def reopen_task(db: Session, task: CareTask) -> CareTask:
+    """Undo 'done': back to pending, and clear who did it and when (no history kept)."""
     task.status = TaskStatus.pending
     task.completed_at = None
     task.completed_by_id = None
@@ -119,6 +136,7 @@ def list_tasks(
     on_date: date | None = None,
     status: TaskStatus | None = None,
 ) -> list[CareTask]:
+    """This family's tasks, optionally filtered to one local day and/or a status."""
     query = select(CareTask).options(selectinload(CareTask.completed_by)).where(
         CareTask.recipient_id == recipient.id
     )

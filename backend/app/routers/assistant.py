@@ -33,10 +33,12 @@ log = logging.getLogger(__name__)
 
 
 def sse(event: str, data: dict) -> str:
+    """Format one Server-Sent Event: an 'event:' line, a 'data:' JSON line, a blank line."""
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def _finish(interaction_id: int, **fields) -> None:
+    """Write the final answer, status and timings onto the AI log row."""
     # Own session: the request's session is closed by the time the stream ends.
     with SessionLocal() as db:
         row = db.get(AIInteraction, interaction_id)
@@ -52,9 +54,15 @@ def ask(
     recipient: CareRecipient = Depends(current_recipient),
     member: FamilyMember = Depends(current_member),
 ):
+    """Answer a question about today, streamed token by token.
+
+    Steps: build the facts (today's tasks) -> save a log row -> stream the answer
+    -> update the log row with the result when the stream ends.
+    """
     settings = get_settings()
-    provider = get_provider(settings)
+    provider = get_provider(settings)  # template or LLM, from the settings
     now = utcnow()
+    # The only facts the assistant may use: today's grouped tasks, as plain JSON.
     context = build_context(recipient, get_today(db, recipient, now), now)
     question = body.question.strip()
     history = [t.model_dump() for t in body.history]
@@ -72,17 +80,20 @@ def ask(
         model=provider.model,
         status="streaming",
     )
+    # Commit the log row BEFORE streaming, so no DB connection is held while the LLM talks.
     db.add(interaction)
     db.commit()
     interaction_id = interaction.id
 
     async def stream():
+        """Generator: each `yield` sends one SSE event to the browser immediately."""
         started = time.perf_counter()
         elapsed = lambda: int((time.perf_counter() - started) * 1000)  # noqa: E731
         answer: list[str] = []
         result = {"status": "ok", "error": None, "first_token_ms": None}
 
         async def relay(source):
+            """Pass each chunk from a provider to the browser and remember it for the log."""
             async for chunk in source.stream(question, context, history):
                 if result["first_token_ms"] is None:
                     result["first_token_ms"] = elapsed()
@@ -95,6 +106,7 @@ def ask(
                 async for event in relay(provider):
                     yield event
             except Exception as exc:  # LLM down / bad key / timeout
+                # Only fall back if nothing was sent yet; a half answer + a new answer would confuse.
                 if answer or isinstance(provider, TemplateProvider):
                     raise
                 log.warning("LLM provider failed, falling back to template: %r", exc)
@@ -119,6 +131,7 @@ def ask(
                 **result,
             )
 
+    # X-Accel-Buffering: no -> nginx forwards each token at once instead of buffering.
     return StreamingResponse(
         stream(),
         media_type="text/event-stream",
@@ -149,6 +162,7 @@ def feedback(
     db: Session = Depends(get_db),
     recipient: CareRecipient = Depends(current_recipient),
 ):
+    """Save the thumbs up (+1) or down (-1) for one answer."""
     row = db.get(AIInteraction, interaction_id)
     if row is None or row.recipient_id != recipient.id:
         raise HTTPException(404, "Interaction not found")

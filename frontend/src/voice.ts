@@ -10,6 +10,7 @@
  */
 import { api } from "./api";
 
+/** Which side does speech-to-text and text-to-speech (from GET /api/voice/config). */
 export interface VoiceConfig {
   stt: "server" | "browser";
   tts: "server" | "browser";
@@ -17,6 +18,7 @@ export interface VoiceConfig {
 
 // ---------------------------------------------------------------- capabilities
 
+// What this browser can do. SpeechRecognition is Chrome/Safari's built-in speech-to-text.
 type SpeechRecognitionLike = {
   lang: string;
   interimResults: boolean;
@@ -33,14 +35,16 @@ export const canRecord = !!navigator.mediaDevices?.getUserMedia && typeof MediaR
 export const canRecognizeInBrowser = !!SpeechRecognitionImpl;
 export const voiceSupported = canRecord || canRecognizeInBrowser;
 
+/** The error thrown when the user ends voice mode mid-step. */
 const abortError = () => new DOMException("Aborted", "AbortError");
 
 // ---------------------------------------------------------------- listening
 
 const SILENCE_MS = 1200; // this long quiet after speech = end of the question
 const NO_SPEECH_MS = 8000; // nobody said anything: stop listening
-const MAX_MS = 30_000;
+const MAX_MS = 30_000; // hard limit for one question
 
+/** The first audio format this browser can record (Chrome: webm/opus, Safari: mp4). */
 function pickMimeType(): string {
   for (const type of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) {
     if (MediaRecorder.isTypeSupported(type)) return type;
@@ -68,6 +72,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
     stream.getTracks().forEach((t) => t.stop());
     throw abortError();
   }
+  // An analyser reads the raw microphone signal so we can measure loudness.
   const ctx = new AudioContext();
   const analyser = ctx.createAnalyser();
   analyser.fftSize = 1024;
@@ -78,7 +83,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
   const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.start(250);
+  recorder.start(250); // hand over a chunk of audio every 250 ms
 
   return new Promise<Blob | null>((resolve, reject) => {
     const started = performance.now();
@@ -89,6 +94,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
     let heard = false;
     let settled = false;
 
+    /** Stop the mic, the timer and the listeners. */
     const cleanup = () => {
       window.clearInterval(timer);
       signal.removeEventListener("abort", onAbort);
@@ -97,6 +103,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
       void ctx.close();
       onLevel?.(0);
     };
+    /** Stop recording; keep=true returns the audio, keep=false returns null. */
     const finish = (keep: boolean) => {
       if (settled) return;
       settled = true;
@@ -106,6 +113,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
       };
       recorder.stop();
     };
+    /** User ended voice mode: stop and throw away the recording. */
     const onAbort = () => {
       if (settled) return;
       settled = true;
@@ -118,6 +126,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
     signal.addEventListener("abort", onAbort);
     finishNow?.addEventListener("abort", onFinishNow);
 
+    // Every 50 ms: measure loudness (RMS) and decide if the person is talking or done.
     const timer = window.setInterval(() => {
       const now = performance.now();
       const dt = now - last;
@@ -132,6 +141,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
         floor = Math.min(0.04, Math.max(floor, rms)); // room noise
         return;
       }
+      // Louder than 2.5x the room noise = speech. Needs 200 ms of it to count as talking.
       if (rms > Math.max(0.015, floor * 2.5)) {
         speechMs += dt;
         lastVoice = now;
@@ -140,6 +150,7 @@ export async function recordUtterance({ signal, finishNow, onLevel, onSpeech }: 
           onSpeech?.();
         }
       }
+      // Stop rules: a pause after speech, nobody spoke, or too long.
       if (heard && now - lastVoice > SILENCE_MS) finish(true);
       else if (!heard && now - started > NO_SPEECH_MS) finish(false);
       else if (now - started > MAX_MS) finish(heard);
@@ -173,6 +184,7 @@ export const isPhantom = (text: string) => PHANTOM.has(text.toLowerCase().replac
 // ---------------------------------------------------------------- speaking
 
 let chosenVoice: SpeechSynthesisVoice | null | undefined;
+/** Pick the nicest English browser voice (prefer natural/neural, then Indian English). */
 function browserVoice(): SpeechSynthesisVoice | null {
   if (chosenVoice !== undefined) return chosenVoice;
   const english = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("en"));
@@ -188,6 +200,7 @@ function browserVoice(): SpeechSynthesisVoice | null {
 }
 if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = () => (chosenVoice = undefined);
 
+/** Speak text with the browser's built-in voice; resolves when it finishes. */
 function speakInBrowser(text: string): Promise<void> {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) return resolve();
@@ -205,6 +218,7 @@ function speakInBrowser(text: string): Promise<void> {
   });
 }
 
+/** Play an MP3 from the server voice; resolves when it ends, fails or is paused (Skip). */
 function playAudio(blob: Blob, onAudio: (a: HTMLAudioElement | null) => void): Promise<void> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(blob);
@@ -220,6 +234,7 @@ function playAudio(blob: Blob, onAudio: (a: HTMLAudioElement | null) => void): P
   });
 }
 
+// A full stop after these is not the end of a sentence.
 const ABBREVIATIONS = /\b(?:Dr|Mr|Mrs|Ms|St|No|vs)\.$/;
 
 /**
@@ -239,6 +254,7 @@ export class Speaker {
     private onStart?: () => void,
   ) {}
 
+  /** Add newly streamed text; speak every sentence that is now complete. */
   push(text: string) {
     this.buffer += text;
     const sentence = /[.!?](?=\s)/g;
@@ -260,12 +276,14 @@ export class Speaker {
     return this.queue;
   }
 
+  /** Skip / End: stop speaking now and drop anything queued. */
   stop() {
     this.stopped = true;
     if ("speechSynthesis" in window) speechSynthesis.cancel();
     this.audio?.pause();
   }
 
+  /** Queue one sentence. Server audio is requested now, but played only after the previous one. */
   private say(sentence: string) {
     if (!sentence || this.stopped) return;
     const clip = this.mode === "server" ? api.speak(sentence).catch(() => null) : null;

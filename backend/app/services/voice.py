@@ -34,16 +34,19 @@ class VoiceUnavailable(Exception):
 
 
 def stt_enabled(settings: Settings) -> bool:
+    """Server speech-to-text is on when there's an LLM key (Groq Whisper uses the same key)."""
     return bool(settings.llm_api_key and settings.stt_model)
 
 
 def tts_enabled(settings: Settings) -> bool:
+    """Server voice is on only with TTS_PROVIDER=deepgram and a Deepgram key."""
     return settings.tts_provider == "deepgram" and bool(settings.deepgram_api_key)
 
 
 def vocabulary_hint(words: list[str]) -> str:
     """Whisper's `prompt` biases spelling: medicine and family names are the words it
     would otherwise get wrong ("Amlodipine", "Priya")."""
+    # A dict keeps first-seen order while dropping duplicates; capped at 800 chars.
     seen: dict[str, None] = {}
     for w in words:
         if w and w not in seen:
@@ -57,6 +60,7 @@ async def transcribe(settings: Settings, audio: bytes, content_type: str, hint: 
         raise VoiceUnavailable("speech-to-text is not configured")
     ext = AUDIO_TYPES[content_type]
     started = time.perf_counter()
+    # Send the recording as a multipart file upload, the format Whisper APIs expect.
     async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
         resp = await client.post(
             f"{settings.llm_base_url.rstrip('/')}/audio/transcriptions",
@@ -81,6 +85,7 @@ _deepgram: httpx.AsyncClient | None = None
 
 
 def _deepgram_client(settings: Settings) -> httpx.AsyncClient:
+    """Return the shared Deepgram client, creating it the first time (or if closed)."""
     global _deepgram
     if _deepgram is None or _deepgram.is_closed:
         _deepgram = httpx.AsyncClient(
@@ -96,6 +101,7 @@ def _deepgram_client(settings: Settings) -> httpx.AsyncClient:
 
 
 async def close_clients() -> None:
+    """Close the shared Deepgram connection when the app shuts down."""
     if _deepgram is not None:
         await _deepgram.aclose()
 
@@ -131,6 +137,7 @@ async def synthesize(
 
 
 async def _speak(client: httpx.AsyncClient, settings: Settings, text: str) -> tuple[bytes, str]:
+    """POST the sentence to Deepgram's /speak and return the MP3 bytes + content type."""
     resp = await client.post(
         "/speak", params={"model": settings.tts_voice, "encoding": "mp3"}, json={"text": text}
     )

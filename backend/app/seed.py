@@ -23,6 +23,7 @@ from app.services.tasks import ensure_daily_instances
 # Every demo member logs in with their own email and this password (shown on the login screen).
 DEMO_PASSWORD = "carecircle"
 
+# The daily routines: (title, category, local time in Mum's timezone).
 DAILY = [
     ("Metformin 500 mg (after breakfast)", TaskCategory.medicine, time(9, 0)),
     ("BP tablet - Amlodipine 5 mg", TaskCategory.medicine, time(8, 0)),
@@ -33,13 +34,16 @@ DAILY = [
 
 
 def seed(db: Session, now: datetime | None = None) -> bool:
+    """Create the demo family once. Returns False (does nothing) if data already exists."""
     if db.scalar(select(CareRecipient.id).limit(1)) is not None:
         return False
 
     mum = CareRecipient(name="Kamala Sharma", display_name="Mum", timezone="Asia/Kolkata")
     db.add(mum)
-    db.flush()
+    db.flush()  # send the INSERT now so mum.id is known
+
     def member(name: str, relation: str) -> FamilyMember:
+        """A demo member with login email '<name>@carecircle.demo'."""
         return FamilyMember(
             recipient_id=mum.id,
             name=name,
@@ -73,6 +77,7 @@ def seed(db: Session, now: datetime | None = None) -> bool:
     db.commit()
 
     # Pre-complete the morning dose so "who did what" has something to show.
+    # Create today's rows from the schedules so the Metformin row exists to update.
     ensure_daily_instances(db, mum, today)
     metformin = db.scalar(
         select(CareTask).where(

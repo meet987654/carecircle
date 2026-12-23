@@ -1,3 +1,5 @@
+// The sign-in screen: an email + password form, plus one-tap buttons for the demo accounts.
+// On success the server sets the session cookie and we tell App who logged in.
 import { useState } from "react";
 import { ApiError, api } from "../api";
 import type { Member } from "../types";
@@ -16,6 +18,7 @@ export function Login({ onLogin }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Send the login request. Used by the form and by the demo-account buttons. */
   async function signIn(e?: React.FormEvent, creds = { email, password }) {
     e?.preventDefault();
     if (!creds.email.trim() || !creds.password) return;

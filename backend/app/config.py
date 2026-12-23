@@ -1,9 +1,17 @@
+"""App settings, read from environment variables (or a .env file).
+
+Every setting has a safe default, so the app runs with no configuration at all:
+template assistant, browser voice, local Postgres. Docker Compose passes the
+real values in as environment variables.
+"""
+
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    # Each field maps to an env var of the same name in capitals, e.g. AUTH_SECRET.
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str = "postgresql+psycopg://carecircle:carecircle@localhost:5432/carecircle"
@@ -44,4 +52,5 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
+    """Build the settings once and reuse the same object everywhere (cached)."""
     return Settings()
